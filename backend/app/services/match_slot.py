@@ -12,7 +12,10 @@ class MatchSlotService(BaseModuleService):
     ENTITY = "场次"
     OPERATION_TERM = "发布赛程"
     ACTION_HOLD = None
-    LIST_FIELDS = ["所属赛项", "比赛时间", "对阵双方", "裁判安排", "场地名称", "登记编号", "负责人", "生效版本", "备注说明"]
+    LIST_FIELDS = [
+        "所属赛项", "比赛时间", "对阵双方", "裁判安排", "场地名称",
+        "登记编号", "负责人", "生效版本", "备注说明", "组别", "场次编号",
+    ]
     REQUIRED_FIELDS = ["所属赛项", "比赛时间", "对阵双方"]
     STATUS_ORDER = ["草稿", "待确认", "已确认", "已撤回"]
     ACTION_RULES = {"发布赛程": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}

@@ -83,6 +83,10 @@ class MatchSlotInput(Intake):
         alias='所属赛项',
         min_length=1,
     )
+    field_0: str | None = Field(
+        alias='组别',
+        default=None,
+    )
     field_2: str = Field(
         alias='比赛时间',
         min_length=1,
@@ -221,11 +225,51 @@ class RefereeInput(Intake):
     )
 
 
+class ParticipationInput(Intake):
+    '裁判组在现场参赛登记中核对参赛方和赛项，由负责人执行确认参赛。'
+    field_1: str = Field(
+        alias='参赛方',
+        min_length=1,
+    )
+    field_2: str = Field(
+        alias='赛项',
+        min_length=1,
+    )
+    field_3: str | None = Field(
+        alias='场次编号',
+        default=None,
+    )
+    field_4: str | None = Field(
+        alias='组别',
+        default=None,
+    )
+    field_5: str | None = Field(
+        alias='登记编号',
+        default=None,
+    )
+    field_6: str | None = Field(
+        alias='负责人',
+        default=None,
+    )
+    field_7: str | None = Field(
+        alias='生效版本',
+        default=None,
+    )
+    field_8: str | None = Field(
+        alias='备注说明',
+        default=None,
+    )
+
+
 class ScoreEntryInput(Intake):
     '裁判组在成绩录入中核对对应场次和得分，由负责人执行录入成绩。'
-    field_1: str = Field(
+    field_0: str | None = Field(
+        alias='场次编号',
+        default=None,
+    )
+    field_1: str | None = Field(
         alias='对应场次',
-        min_length=1,
+        default=None,
     )
     field_2: str = Field(
         alias='参赛方',
@@ -660,6 +704,7 @@ PAYLOADS = {
     'team_roster': TeamRosterInput,
     'athlete': AthleteInput,
     'referee': RefereeInput,
+    'participation': ParticipationInput,
     'score_entry': ScoreEntryInput,
     'ranking': RankingInput,
     'protest': ProtestInput,

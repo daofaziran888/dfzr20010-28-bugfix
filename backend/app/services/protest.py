@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app import scoring
 from app.services.base import BaseModuleService
 from app.store import store
 
@@ -21,10 +22,15 @@ class ProtestService(BaseModuleService):
     def _cross_create_validate(self, values: dict[str, Any]) -> str | None:
         match_name = (values.get("争议场次") or "").strip()
         if match_name:
-            match_slots = store.cross_read("match_slot")
-            match = next((m for m in match_slots if str(m.get("id", "")) == match_name
-                         or m.get("所属赛项") == match_name), None)
-            if match is None:
+            # 正式场次编号严格按编号定位，不能退化为同名赛项。
+            if scoring.is_numeric_reference(match_name):
+                matches = scoring.slots_for_number(match_name)
+            else:
+                matches = [
+                    m for m in store.cross_read("match_slot")
+                    if m.get("所属赛项") == match_name
+                ]
+            if not matches:
                 return f"争议场次「{match_name}」不存在"
 
         # 校验申诉方代表队存在
@@ -45,9 +51,14 @@ class ProtestService(BaseModuleService):
             if match_name:
                 match_slots = store.cross_read("match_slot")
                 # 查找任意状态的场次（已确认或已撤回的都允许仲裁）
-                any_match = next((m for m in match_slots
-                                if m.get("所属赛项") == match_name), None)
-                if any_match is None:
+                if scoring.is_numeric_reference(match_name):
+                    any_match = scoring.slots_for_number(match_name)
+                else:
+                    any_match = [
+                        m for m in match_slots
+                        if m.get("所属赛项") == match_name
+                    ]
+                if not any_match:
                     return f"争议场次「{match_name}」不存在"
 
             # 仲裁结果必填
@@ -71,14 +82,26 @@ class ProtestService(BaseModuleService):
             if "申诉驳回" in arbitration or "维持" in arbitration:
                 self._unfreeze_scores(match_name, protest_id)
 
+    @staticmethod
+    def _slot_ids_for(match_name: str) -> set[str]:
+        if not match_name:
+            return set()
+        if scoring.is_numeric_reference(match_name):
+            return {scoring.text(slot.get("id")) for slot in scoring.slots_for_number(match_name)}
+        return {
+            scoring.text(m.get("id")) for m in store.cross_read("match_slot")
+            if m.get("所属赛项") == match_name
+        }
+
     def _freeze_scores(self, match_name: str, protest_id: str) -> None:
         """冻结争议场次相关的成绩记录和场次状态。"""
         if not match_name:
             return
+        slot_ids = self._slot_ids_for(match_name)
         with store.edit("match_slot"):
             match_slots = store.rows("match_slot")
             for m in match_slots:
-                if m.get("所属赛项") == match_name and m.get("status") == "已确认":
+                if scoring.text(m.get("id")) in slot_ids and m.get("status") == "已确认":
                     m["status"] = "已撤回"
                     m["pending"] = False
                     m["abnormal"] = True
@@ -87,30 +110,40 @@ class ProtestService(BaseModuleService):
         with store.edit("score_entry"):
             score_entries = store.rows("score_entry")
             for se in score_entries:
-                se_match = (se.get("对应场次") or "").strip()
-                if se_match == match_name:
+                if scoring.first(se, "归属场次", "场次编号") in slot_ids:
                     se["frozen_by_protest"] = protest_id
                     se["status"] = "已撤回"
                     se["abnormal"] = True
                     se["pending"] = False
 
         # 更新排名为异常
+        event_name = self._event_for(match_name)
         with store.edit("ranking"):
             rankings = store.rows("ranking")
             for r in rankings:
-                if (r.get("计算依据") or "").strip() == match_name:
+                if (r.get("计算依据") or "").strip() == event_name:
                     r["abnormal"] = True
                     r["备注说明"] = f"申诉 {protest_id} 成立，排名待重算"
+
+    @staticmethod
+    def _event_for(match_name: str) -> str:
+        if not match_name:
+            return ""
+        if scoring.is_numeric_reference(match_name):
+            slots = scoring.slots_for_number(match_name)
+            return scoring.slot_event(slots[0]) if len(slots) == 1 else ""
+        return match_name
 
     def _unfreeze_scores(self, match_name: str, protest_id: str) -> None:
         """解冻：申诉驳回后恢复成绩和场次状态。"""
         if not match_name:
             return
+        slot_ids = self._slot_ids_for(match_name)
         with store.edit("score_entry"):
             score_entries = store.rows("score_entry")
             for se in score_entries:
-                se_match = (se.get("对应场次") or "").strip()
-                if se_match == match_name and se.get("frozen_by_protest") == protest_id:
+                if (scoring.first(se, "归属场次", "场次编号") in slot_ids
+                        and se.get("frozen_by_protest") == protest_id):
                     se.pop("frozen_by_protest", None)
                     se["status"] = "待确认"
                     se["abnormal"] = False
@@ -119,16 +152,17 @@ class ProtestService(BaseModuleService):
         with store.edit("match_slot"):
             match_slots = store.rows("match_slot")
             for m in match_slots:
-                if m.get("所属赛项") == match_name and m.get("status") == "已撤回":
+                if scoring.text(m.get("id")) in slot_ids and m.get("status") == "已撤回":
                     m["status"] = "已确认"
                     m["abnormal"] = False
                     m["pending"] = False
                     m["备注说明"] = f"申诉 {protest_id} 驳回，场次已恢复"
 
         # 恢复排名为正常
+        event_name = self._event_for(match_name)
         with store.edit("ranking"):
             rankings = store.rows("ranking")
             for r in rankings:
-                if (r.get("计算依据") or "").strip() == match_name:
+                if (r.get("计算依据") or "").strip() == event_name:
                     r["abnormal"] = False
                     r["备注说明"] = "申诉驳回，排名已恢复"

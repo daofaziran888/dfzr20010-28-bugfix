@@ -216,21 +216,21 @@ class Store:
         return sum(1 for a in athletes if (a.get("所属队伍") or "").strip() == team_name)
 
     def get_scores_for_match(self, match_id: int) -> list[dict[str, Any]]:
-        """获取指定场次下所有已确认的成绩记录。"""
-        match_slots = self.cross_read("match_slot")
-        match = next((m for m in match_slots if m.get("id") == match_id), None)
+        """获取指定场次下所有已确认的成绩记录（按场次归属，而非赛项名称）。"""
+        match = self.find("match_slot", match_id)
         if match is None:
             return []
-        event_name = (match.get("所属赛项") or "").strip()
-        score_entries = self.cross_read("score_entry")
+        slot_id = str(match_id)
         return [
-            s for s in score_entries
+            s for s in self.cross_read("score_entry")
             if s.get("status") == "已确认"
-            and (s.get("对应场次") or "").strip() == event_name
+            and str(s.get("归属场次") or s.get("场次编号") or "") == slot_id
         ]
 
     def recalculate_ranking(self, event_id: int) -> dict[str, Any]:
-        """根据指定赛项已确认的成绩重新计算排名。"""
+        """根据指定赛项已确认的成绩重新计算排名（按场次归属的赛项与组别）。"""
+        from app.scoring import group_sort, is_reverse, resolution_from_entry
+
         events = self.cross_read("sport_event")
         event = next((e for e in events if e.get("id") == event_id), None)
         if event is None:
@@ -241,65 +241,80 @@ class Store:
         event_scores = [
             s for s in score_entries
             if s.get("status") == "已确认"
-            and (s.get("对应场次") or "").strip() == event_name
+            and resolution_from_entry(s).get("resolved")
+            and resolution_from_entry(s).get("event") == event_name
         ]
 
-        # 径赛：分数越小排名越靠前（时间）；田赛：分数越大排名越靠前（距离/分数）
-        sport_type = (event.get("组别分类") or "")
-        reverse = False
-        # 短跑类：按时间升序（小越好）
-        if any(kw in event_name for kw in ["跑", "接力", "游泳", "跳水"]):
-            reverse = False
-        else:
-            # 跳远、铅球等：按成绩降序（大越好）
-            reverse = True
+        reverse = is_reverse(event_name)
 
-        ranked = sorted(
+        ordered = sorted(
             event_scores,
-            key=lambda x: float(str(x.get("得分", "0")).strip() or "0"),
-            reverse=reverse,
+            key=lambda x: (
+                group_sort(resolution_from_entry(x).get("group")),
+                float(str(x.get("得分", "0")).strip() or "0")
+                * (-1 if reverse else 1),
+            ),
         )
 
         result_stats = {
             "event_id": event_id,
             "event_name": event_name,
-            "total_scores": len(ranked),
+            "total_scores": len(ordered),
             "rankings": []
         }
 
-        for idx, entry in enumerate(ranked):
+        group_position: dict[str, int] = {}
+        for entry in ordered:
+            resolution = resolution_from_entry(entry)
+            group = resolution.get("group", "")
+            position = group_position.get(group, 0) + 1
+            group_position[group] = position
             result_stats["rankings"].append({
-                "rank": idx + 1,
+                "rank": position,
                 "participant": entry.get("参赛方", ""),
                 "score": entry.get("得分", ""),
-                "match_id": entry.get("对应场次", ""),
+                "match_id": resolution.get("slot_id", ""),
+                "group": group,
             })
 
         return {"ok": True, "data": result_stats}
 
     def recalculate_rankings(self, event_name: str) -> list[dict[str, Any]]:
-        """根据成绩录入数据重新计算排名。"""
+        """根据成绩录入数据重新计算排名（同一赛项内按组别分别排序）。"""
+        from app.scoring import group_sort, is_reverse, resolution_from_entry
+
         score_entries = [
             s for s in self.cross_read("score_entry")
             if s.get("status") == "已确认"
         ]
-        event_scores = [
-            s for s in score_entries
-            if (s.get("对应场次") or "").strip() == event_name.strip()
+        resolved = [
+            (s, resolution_from_entry(s)) for s in score_entries
         ]
-        # Sort by score descending (higher score = better rank)
+        event_scores = [
+            (s, r) for s, r in resolved
+            if r.get("event") == event_name.strip() and r.get("resolved")
+        ]
+        reverse = is_reverse(event_name)
         ranked = sorted(
             event_scores,
-            key=lambda x: float(str(x.get("得分", "0")).strip() or "0"),
-            reverse=True,
+            key=lambda item: (
+                group_sort(item[1].get("group")),
+                float(str(item[0].get("得分", "0")).strip() or "0")
+                * (-1 if reverse else 1),
+            ),
         )
         rankings = []
-        for idx, entry in enumerate(ranked):
+        group_position: dict[str, int] = {}
+        for entry, resolution in ranked:
+            group = resolution.get("group", "")
+            position = group_position.get(group, 0) + 1
+            group_position[group] = position
             rankings.append({
-                "rank": idx + 1,
+                "rank": position,
                 "participant": entry.get("参赛方", ""),
                 "score": entry.get("得分", ""),
-                "match_slot": entry.get("对应场次", ""),
+                "match_slot": resolution.get("slot_id", ""),
+                "group": group,
             })
         return rankings
 

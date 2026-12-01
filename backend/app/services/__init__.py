@@ -8,6 +8,7 @@ from app.services.match_slot import MatchSlotService
 from app.services.team_roster import TeamRosterService
 from app.services.athlete import AthleteService
 from app.services.referee import RefereeService
+from app.services.participation import ParticipationService
 from app.services.score_entry import ScoreEntryService
 from app.services.ranking import RankingService
 from app.services.protest import ProtestService
@@ -28,6 +29,7 @@ SERVICES: dict[str, BaseModuleService] = {
     "team_roster": TeamRosterService(),
     "athlete": AthleteService(),
     "referee": RefereeService(),
+    "participation": ParticipationService(),
     "score_entry": ScoreEntryService(),
     "ranking": RankingService(),
     "protest": ProtestService(),
